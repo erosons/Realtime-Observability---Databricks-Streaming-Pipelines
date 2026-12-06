@@ -1,0 +1,47 @@
+# Alert 1: LakebaseStreamNoProgress (Critical)
+#
+# Fires when any monitored stream's most recent PROGRESS event is older than
+# 120 seconds — the stream has stopped making progress (stalled, dead driver,
+# or detached listener). The detail query (grouped by query_name, HAVING the
+# progress age > 120s) is wrapped in a scalar COUNT(*) so the alert thresholds
+# on a single number: breached = number of stalled streams.
+#
+# Schedule: every 1 minute. Destination: PagerDuty + data-platform (configure
+# via var.alert_subscriptions once a notification destination exists).
+
+resources:
+  alerts:
+    lakebase_stream_no_progress_alert:
+      display_name: "[${var.environment}] LakebaseStreamNoProgress — stream progress age > 120s"
+      warehouse_id: ${var.reporting_warehouse_id}
+      query_text: |
+        SELECT COUNT(*) AS breached FROM (
+          SELECT
+            query_name,
+            MAX(event_timestamp) AS last_progress_at,
+            TIMESTAMPDIFF(SECOND, MAX(event_timestamp), CURRENT_TIMESTAMP()) AS progress_age_seconds
+          FROM ${var.catalog}.${var.schema}.stream_progress_metrics
+          WHERE event_type = 'PROGRESS'
+          GROUP BY query_name
+          HAVING TIMESTAMPDIFF(SECOND, MAX(event_timestamp), CURRENT_TIMESTAMP()) > 120
+        )
+
+      evaluation:
+        comparison_operator: GREATER_THAN
+        source:
+          name: breached
+          display: breached
+        threshold:
+          value:
+            double_value: 0
+        # The COUNT(*) wrapper always returns one row, so an empty result here
+        # means the query could not evaluate — surface an error, not OK.
+        empty_result_state: ERROR
+        notification:
+          notify_on_ok: true
+          subscriptions: ${var.alert_subscriptions}
+
+      schedule:
+        quartz_cron_schedule: "0 * * * * ?"  # every 1 minute
+        timezone_id: America/New_York
+        pause_status: ${var.alert_schedule_pause_status}

@@ -1,0 +1,51 @@
+# Alert 3: LakebaseCommitLatencyHigh (Warning)
+#
+# Fires when the P95 of the per-batch Lakebase commit stage (durationMs.commitBatch)
+# exceeds 5,000 ms over the trailing 10 minutes for any stream. The per-query
+# detail query is wrapped in a scalar COUNT(*): breached = number of streams
+# whose P95 commit latency is over threshold.
+#
+# Schedule: every 5 minutes, evaluating the preceding 10 minutes. Destination:
+# Slack; escalate if sustained (via var.alert_subscriptions).
+
+resources:
+  alerts:
+    lakebase_commit_latency_high_alert:
+      display_name: "[${var.environment}] LakebaseCommitLatencyHigh — P95 commitBatch > 5000 ms"
+      warehouse_id: ${var.reporting_warehouse_id}
+      query_text: |
+        SELECT COUNT(*) AS breached FROM (
+          SELECT
+            query_name,
+            PERCENTILE_APPROX(
+              TRY_CAST(GET_JSON_OBJECT(duration_ms_json, '$.commitBatch') AS DOUBLE),
+              0.95
+            ) AS commit_batch_p95_ms
+          FROM ${var.catalog}.${var.schema}.stream_progress_metrics
+          WHERE event_type = 'PROGRESS'
+            AND event_timestamp >= CURRENT_TIMESTAMP() - INTERVAL 10 MINUTES
+            AND GET_JSON_OBJECT(duration_ms_json, '$.commitBatch') IS NOT NULL
+          GROUP BY query_name
+          HAVING PERCENTILE_APPROX(
+            TRY_CAST(GET_JSON_OBJECT(duration_ms_json, '$.commitBatch') AS DOUBLE),
+            0.95
+          ) > 5000
+        )
+
+      evaluation:
+        comparison_operator: GREATER_THAN
+        source:
+          name: breached
+          display: breached
+        threshold:
+          value:
+            double_value: 0
+        empty_result_state: ERROR
+        notification:
+          notify_on_ok: true
+          subscriptions: ${var.alert_subscriptions}
+
+      schedule:
+        quartz_cron_schedule: "0 */5 * * * ?"  # every 5 minutes
+        timezone_id: America/New_York
+        pause_status: ${var.alert_schedule_pause_status}

@@ -1,0 +1,65 @@
+# Alert 2: LakebaseSourceBacklogGrowing (Warning)
+#
+# Fires when a pipeline flow's source backlog exceeds 1 GiB AND is still rising
+# over the trailing 5-minute window (newest sample > oldest sample). The
+# per-flow detail query is wrapped in a scalar COUNT(*): breached = number of
+# flows that are both over threshold and growing.
+#
+# Schedule: every 5 minutes. A single sample over threshold is not enough on
+# its own — the rising-delta condition and the 5-minute window suppress paging
+# on a one-off spike. Destination: Slack + email (via var.alert_subscriptions).
+
+resources:
+  alerts:
+    lakebase_source_backlog_growing_alert:
+      display_name: "[${var.environment}] LakebaseSourceBacklogGrowing — backlog > 1 GiB and rising"
+      warehouse_id: ${var.reporting_warehouse_id}
+      query_text: |
+        SELECT COUNT(*) AS breached FROM (
+          WITH samples AS (
+            SELECT
+              pipeline_id,
+              flow_name,
+              timestamp,
+              CAST(backlog_bytes AS DOUBLE) AS backlog_bytes,
+              ROW_NUMBER() OVER (PARTITION BY pipeline_id, flow_name ORDER BY timestamp DESC) AS newest_row,
+              ROW_NUMBER() OVER (PARTITION BY pipeline_id, flow_name ORDER BY timestamp ASC) AS oldest_row
+            FROM ${var.catalog}.${var.schema}.pipeline_flow_health
+            WHERE timestamp >= CURRENT_TIMESTAMP() - INTERVAL 5 MINUTES
+              AND backlog_bytes IS NOT NULL
+          ), newest AS (
+            SELECT pipeline_id, flow_name, timestamp, backlog_bytes FROM samples WHERE newest_row = 1
+          ), oldest AS (
+            SELECT pipeline_id, flow_name, timestamp, backlog_bytes FROM samples WHERE oldest_row = 1
+          )
+          SELECT
+            n.pipeline_id,
+            n.flow_name,
+            n.backlog_bytes,
+            n.backlog_bytes - o.backlog_bytes AS backlog_bytes_delta_5m,
+            n.timestamp AS latest_sample_at
+          FROM newest n
+          JOIN oldest o
+            ON n.pipeline_id = o.pipeline_id
+           AND COALESCE(n.flow_name, '') = COALESCE(o.flow_name, '')
+          WHERE n.backlog_bytes > 1073741824
+            AND n.backlog_bytes > o.backlog_bytes
+        )
+
+      evaluation:
+        comparison_operator: GREATER_THAN
+        source:
+          name: breached
+          display: breached
+        threshold:
+          value:
+            double_value: 0
+        empty_result_state: ERROR
+        notification:
+          notify_on_ok: true
+          subscriptions: ${var.alert_subscriptions}
+
+      schedule:
+        quartz_cron_schedule: "0 */5 * * * ?"  # every 5 minutes
+        timezone_id: America/New_York
+        pause_status: ${var.alert_schedule_pause_status}

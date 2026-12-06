@@ -1,0 +1,44 @@
+resources:
+  jobs:
+    realtime_observability_smoke_job:
+      # On-demand smoke test: proves the observability listener captures
+      # telemetry end-to-end against a plain Delta (lakehouse) sink. Not
+      # scheduled — run with `databricks bundle run realtime_observability_smoke_job`.
+      tags:
+        team: "data_engineering"
+        project: "blue-example"
+        environment: ${var.environment}
+        workflow_type: "monitoring"
+      name: realtime_observability-smoke-${bundle.target}
+
+      tasks:
+        - task_key: smoke_stream_to_lakehouse
+          job_cluster_key: job_cluster
+
+          notebook_task:
+            notebook_path: ../tests/smoke_stream_to_lakehouse.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              src_dir: ${workspace.file_path}/src
+              run_seconds: "60"
+
+      job_clusters:
+        - job_cluster_key: job_cluster
+          new_cluster:
+            spark_version: "16.4.x-scala2.12"
+            node_type_id: "m6i.xlarge"
+            num_workers: 1
+            kind: CLASSIC_PREVIEW
+            runtime_engine: PHOTON
+            data_security_mode: DATA_SECURITY_MODE_DEDICATED
+            policy_id: ${var.policy_id}
+            aws_attributes:
+              availability: SPOT_WITH_FALLBACK
+              zone_id: auto
+            custom_tags:
+              team: "data_engineering"
+              project: "blue-example"
+              environment: ${var.environment}
+              workload_type: "engineering"
+              source_system: "monitoring"

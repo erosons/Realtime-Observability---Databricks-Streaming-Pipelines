@@ -1,0 +1,15 @@
+# Realtime observability dashboard (AI/BI Lakeview).
+#
+# Tiles read the same SQL views + telemetry table the alerts evaluate. The
+# dashboard is for investigation and trend analysis; the SQL Alerts are the
+# notification mechanism. Dataset catalog/schema defaults are applied at deploy
+# time, so the dashboard SQL stays portable across targets.
+resources:
+  dashboards:
+    realtime_observability_dashboard:
+      display_name: "Realtime Observability — ${bundle.target}"
+      embed_credentials: true
+      file_path: ../src/dashboards/realtime_observability.lvdash.json
+      dataset_catalog: ${var.catalog}
+      dataset_schema: ${var.schema}
+      warehouse_id: ${var.reporting_warehouse_id}

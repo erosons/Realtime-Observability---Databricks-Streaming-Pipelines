@@ -1,0 +1,550 @@
+{
+  "datasets": [
+    {
+      "name": "ds_kpis",
+      "displayName": "Stream liveness KPIs",
+      "queryLines": [
+        "SELECT\n",
+        "  COUNT(DISTINCT query_name) AS streams_reporting,\n",
+        "  COUNT(DISTINCT CASE WHEN age_s <= 120 THEN query_name END) AS streams_live,\n",
+        "  COUNT(DISTINCT CASE WHEN age_s > 120 THEN query_name END) AS streams_stalled\n",
+        "FROM (\n",
+        "  SELECT query_name,\n",
+        "    TIMESTAMPDIFF(SECOND, MAX(event_timestamp), CURRENT_TIMESTAMP()) AS age_s\n",
+        "  FROM stream_progress_metrics\n",
+        "  WHERE event_type = 'PROGRESS'\n",
+        "  GROUP BY query_name\n",
+        ")"
+      ]
+    },
+    {
+      "name": "ds_liveness",
+      "displayName": "Query liveness by query_name",
+      "queryLines": [
+        "SELECT\n",
+        "  query_name,\n",
+        "  MAX(event_timestamp) AS last_progress_at,\n",
+        "  TIMESTAMPDIFF(SECOND, MAX(event_timestamp), CURRENT_TIMESTAMP()) AS progress_age_seconds\n",
+        "FROM stream_progress_metrics\n",
+        "WHERE event_type = 'PROGRESS'\n",
+        "GROUP BY query_name\n",
+        "ORDER BY progress_age_seconds DESC"
+      ]
+    },
+    {
+      "name": "ds_tput",
+      "displayName": "Throughput over time",
+      "queryLines": [
+        "SELECT\n",
+        "  event_timestamp,\n",
+        "  query_name,\n",
+        "  input_rows_per_second,\n",
+        "  processed_rows_per_second\n",
+        "FROM stream_progress_metrics\n",
+        "WHERE event_type = 'PROGRESS'\n",
+        "  AND event_timestamp >= CURRENT_TIMESTAMP() - INTERVAL 2 HOURS\n",
+        "ORDER BY event_timestamp"
+      ]
+    },
+    {
+      "name": "ds_commit",
+      "displayName": "Commit latency over time",
+      "queryLines": [
+        "SELECT\n",
+        "  event_timestamp,\n",
+        "  query_name,\n",
+        "  TRY_CAST(GET_JSON_OBJECT(duration_ms_json, '$.commitBatch') AS DOUBLE) AS commit_batch_ms\n",
+        "FROM stream_progress_metrics\n",
+        "WHERE event_type = 'PROGRESS'\n",
+        "  AND event_timestamp >= CURRENT_TIMESTAMP() - INTERVAL 2 HOURS\n",
+        "  AND GET_JSON_OBJECT(duration_ms_json, '$.commitBatch') IS NOT NULL\n",
+        "ORDER BY event_timestamp"
+      ]
+    },
+    {
+      "name": "ds_backlog",
+      "displayName": "Source backlog by pipeline/flow",
+      "queryLines": [
+        "SELECT\n",
+        "  pipeline_name,\n",
+        "  flow_name,\n",
+        "  backlog_bytes,\n",
+        "  backlog_files,\n",
+        "  timestamp\n",
+        "FROM pipeline_flow_health\n",
+        "WHERE timestamp >= CURRENT_TIMESTAMP() - INTERVAL 1 HOURS\n",
+        "ORDER BY backlog_bytes DESC NULLS LAST, timestamp DESC"
+      ]
+    },
+    {
+      "name": "ds_update",
+      "displayName": "Pipeline update state and duration",
+      "queryLines": [
+        "SELECT\n",
+        "  pipeline_name,\n",
+        "  update_id,\n",
+        "  update_state,\n",
+        "  duration_seconds,\n",
+        "  start_time,\n",
+        "  end_time\n",
+        "FROM pipeline_update_health\n",
+        "ORDER BY end_time DESC\n",
+        "LIMIT 100"
+      ]
+    },
+    {
+      "name": "ds_failed",
+      "displayName": "Failed/canceled updates (24h)",
+      "queryLines": [
+        "SELECT\n",
+        "  origin.pipeline_name AS pipeline_name,\n",
+        "  origin.update_id AS update_id,\n",
+        "  timestamp AS failure_at,\n",
+        "  FROM_JSON(details, 'struct<update_progress: struct<state: string>>').update_progress.state AS update_state\n",
+        "FROM event_log_raw\n",
+        "WHERE event_type = 'update_progress'\n",
+        "  AND timestamp >= CURRENT_TIMESTAMP() - INTERVAL 24 HOURS\n",
+        "  AND FROM_JSON(details, 'struct<update_progress: struct<state: string>>').update_progress.state IN ('FAILED', 'CANCELED')\n",
+        "ORDER BY timestamp DESC"
+      ]
+    },
+    {
+      "name": "ds_dq",
+      "displayName": "Data-quality dropped records (24h)",
+      "queryLines": [
+        "SELECT\n",
+        "  pipeline_name,\n",
+        "  flow_name,\n",
+        "  SUM(dropped_records) AS dropped_records\n",
+        "FROM pipeline_flow_health\n",
+        "WHERE timestamp >= CURRENT_TIMESTAMP() - INTERVAL 24 HOURS\n",
+        "GROUP BY pipeline_name, flow_name\n",
+        "HAVING SUM(dropped_records) > 0\n",
+        "ORDER BY dropped_records DESC"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "realtime_observability_main",
+      "displayName": "Realtime Observability",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "filter_pipeline",
+            "queries": [
+              {
+                "name": "q_pipe_backlog",
+                "query": {
+                  "datasetName": "ds_backlog",
+                  "fields": [
+                    {"name": "pipeline_name", "expression": "`pipeline_name`"}
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "q_pipe_update",
+                "query": {
+                  "datasetName": "ds_update",
+                  "fields": [
+                    {"name": "pipeline_name", "expression": "`pipeline_name`"}
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "q_pipe_failed",
+                "query": {
+                  "datasetName": "ds_failed",
+                  "fields": [
+                    {"name": "pipeline_name", "expression": "`pipeline_name`"}
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "q_pipe_dq",
+                "query": {
+                  "datasetName": "ds_dq",
+                  "fields": [
+                    {"name": "pipeline_name", "expression": "`pipeline_name`"}
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {"showTitle": true, "title": "Pipeline"},
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {"fieldName": "pipeline_name", "queryName": "q_pipe_backlog"},
+                  {"fieldName": "pipeline_name", "queryName": "q_pipe_update"},
+                  {"fieldName": "pipeline_name", "queryName": "q_pipe_failed"},
+                  {"fieldName": "pipeline_name", "queryName": "q_pipe_dq"}
+                ]
+              }
+            }
+          },
+          "position": {"x": 0, "y": 0, "width": 6, "height": 2}
+        },
+        {
+          "widget": {
+            "name": "filter_query",
+            "queries": [
+              {
+                "name": "q_qn_liveness",
+                "query": {
+                  "datasetName": "ds_liveness",
+                  "fields": [
+                    {"name": "query_name", "expression": "`query_name`"}
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "q_qn_tput",
+                "query": {
+                  "datasetName": "ds_tput",
+                  "fields": [
+                    {"name": "query_name", "expression": "`query_name`"}
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "q_qn_commit",
+                "query": {
+                  "datasetName": "ds_commit",
+                  "fields": [
+                    {"name": "query_name", "expression": "`query_name`"}
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {"showTitle": true, "title": "Stream (query_name)"},
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {"fieldName": "query_name", "queryName": "q_qn_liveness"},
+                  {"fieldName": "query_name", "queryName": "q_qn_tput"},
+                  {"fieldName": "query_name", "queryName": "q_qn_commit"}
+                ]
+              }
+            }
+          },
+          "position": {"x": 6, "y": 0, "width": 6, "height": 2}
+        },
+        {
+          "widget": {
+            "name": "w_kpi_live",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_kpis",
+                  "fields": [
+                    {"name": "streams_live", "expression": "`streams_live`"}
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {"showTitle": true, "title": "Streams live (<=120s)"},
+              "widgetType": "counter",
+              "encodings": {"value": {"fieldName": "streams_live"}}
+            }
+          },
+          "position": {"x": 0, "y": 2, "width": 4, "height": 3}
+        },
+        {
+          "widget": {
+            "name": "w_kpi_stalled",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_kpis",
+                  "fields": [
+                    {"name": "streams_stalled", "expression": "`streams_stalled`"}
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {"showTitle": true, "title": "Streams stalled (>120s)"},
+              "widgetType": "counter",
+              "encodings": {"value": {"fieldName": "streams_stalled"}}
+            }
+          },
+          "position": {"x": 4, "y": 2, "width": 4, "height": 3}
+        },
+        {
+          "widget": {
+            "name": "w_kpi_reporting",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_kpis",
+                  "fields": [
+                    {"name": "streams_reporting", "expression": "`streams_reporting`"}
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {"showTitle": true, "title": "Streams reporting"},
+              "widgetType": "counter",
+              "encodings": {"value": {"fieldName": "streams_reporting"}}
+            }
+          },
+          "position": {"x": 8, "y": 2, "width": 4, "height": 3}
+        },
+        {
+          "widget": {
+            "name": "w_liveness",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_liveness",
+                  "fields": [
+                    {"name": "query_name", "expression": "`query_name`"},
+                    {"name": "last_progress_at", "expression": "`last_progress_at`"},
+                    {"name": "progress_age_seconds", "expression": "`progress_age_seconds`"}
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {"showTitle": true, "title": "Query liveness by query_name"},
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {"fieldName": "query_name"},
+                  {"fieldName": "last_progress_at"},
+                  {"fieldName": "progress_age_seconds"}
+                ]
+              }
+            }
+          },
+          "position": {"x": 0, "y": 5, "width": 6, "height": 6}
+        },
+        {
+          "widget": {
+            "name": "w_backlog",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_backlog",
+                  "fields": [
+                    {"name": "pipeline_name", "expression": "`pipeline_name`"},
+                    {"name": "flow_name", "expression": "`flow_name`"},
+                    {"name": "backlog_bytes", "expression": "`backlog_bytes`"},
+                    {"name": "backlog_files", "expression": "`backlog_files`"},
+                    {"name": "timestamp", "expression": "`timestamp`"}
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {"showTitle": true, "title": "Source backlog by pipeline/flow (1h)"},
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {"fieldName": "pipeline_name"},
+                  {"fieldName": "flow_name"},
+                  {"fieldName": "backlog_bytes"},
+                  {"fieldName": "backlog_files"},
+                  {"fieldName": "timestamp"}
+                ]
+              }
+            }
+          },
+          "position": {"x": 6, "y": 5, "width": 6, "height": 6}
+        },
+        {
+          "widget": {
+            "name": "w_tput",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_tput",
+                  "fields": [
+                    {"name": "event_timestamp", "expression": "`event_timestamp`"},
+                    {"name": "input_rows_per_second", "expression": "`input_rows_per_second`"},
+                    {"name": "query_name", "expression": "`query_name`"}
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "frame": {"showTitle": true, "title": "Input rows/sec over time"},
+              "widgetType": "line",
+              "encodings": {
+                "x": {"fieldName": "event_timestamp", "scale": {"type": "temporal"}, "axis": {"title": "Time"}},
+                "y": {"fieldName": "input_rows_per_second", "scale": {"type": "quantitative"}, "axis": {"title": "input rows/sec"}},
+                "color": {"fieldName": "query_name", "scale": {"type": "categorical"}}
+              }
+            }
+          },
+          "position": {"x": 0, "y": 11, "width": 6, "height": 6}
+        },
+        {
+          "widget": {
+            "name": "w_commit",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_commit",
+                  "fields": [
+                    {"name": "event_timestamp", "expression": "`event_timestamp`"},
+                    {"name": "commit_batch_ms", "expression": "`commit_batch_ms`"},
+                    {"name": "query_name", "expression": "`query_name`"}
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "frame": {"showTitle": true, "title": "Lakebase commitBatch latency (ms) over time"},
+              "widgetType": "line",
+              "encodings": {
+                "x": {"fieldName": "event_timestamp", "scale": {"type": "temporal"}, "axis": {"title": "Time"}},
+                "y": {"fieldName": "commit_batch_ms", "scale": {"type": "quantitative"}, "axis": {"title": "commitBatch ms"}},
+                "color": {"fieldName": "query_name", "scale": {"type": "categorical"}}
+              }
+            }
+          },
+          "position": {"x": 6, "y": 11, "width": 6, "height": 6}
+        },
+        {
+          "widget": {
+            "name": "w_update",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_update",
+                  "fields": [
+                    {"name": "pipeline_name", "expression": "`pipeline_name`"},
+                    {"name": "update_id", "expression": "`update_id`"},
+                    {"name": "update_state", "expression": "`update_state`"},
+                    {"name": "duration_seconds", "expression": "`duration_seconds`"},
+                    {"name": "end_time", "expression": "`end_time`"}
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {"showTitle": true, "title": "Pipeline update state and duration"},
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {"fieldName": "pipeline_name"},
+                  {"fieldName": "update_id"},
+                  {"fieldName": "update_state"},
+                  {"fieldName": "duration_seconds"},
+                  {"fieldName": "end_time"}
+                ]
+              }
+            }
+          },
+          "position": {"x": 0, "y": 17, "width": 6, "height": 6}
+        },
+        {
+          "widget": {
+            "name": "w_failed",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_failed",
+                  "fields": [
+                    {"name": "pipeline_name", "expression": "`pipeline_name`"},
+                    {"name": "update_id", "expression": "`update_id`"},
+                    {"name": "failure_at", "expression": "`failure_at`"},
+                    {"name": "update_state", "expression": "`update_state`"}
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {"showTitle": true, "title": "Failed / canceled updates (24h)"},
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {"fieldName": "pipeline_name"},
+                  {"fieldName": "update_id"},
+                  {"fieldName": "failure_at"},
+                  {"fieldName": "update_state"}
+                ]
+              }
+            }
+          },
+          "position": {"x": 6, "y": 17, "width": 6, "height": 6}
+        },
+        {
+          "widget": {
+            "name": "w_dq",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_dq",
+                  "fields": [
+                    {"name": "pipeline_name", "expression": "`pipeline_name`"},
+                    {"name": "flow_name", "expression": "`flow_name`"},
+                    {"name": "dropped_records", "expression": "`dropped_records`"}
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {"showTitle": true, "title": "Data-quality dropped records (24h)"},
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {"fieldName": "pipeline_name"},
+                  {"fieldName": "flow_name"},
+                  {"fieldName": "dropped_records"}
+                ]
+              }
+            }
+          },
+          "position": {"x": 0, "y": 23, "width": 12, "height": 6}
+        }
+      ]
+    }
+  ]
+}

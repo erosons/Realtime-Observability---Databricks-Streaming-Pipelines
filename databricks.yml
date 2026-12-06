@@ -1,0 +1,99 @@
+# Databricks bundle configuration for Realtime Observability
+bundle:
+  name: realtime_observability
+  uuid: 00000000-0000-4000-8000-000000000003
+
+include:
+  - resources/*/*.yml
+  - resources/*.yml
+
+targets:
+  dev:
+    mode: development
+    workspace:
+      host: https://example-dev.cloud.databricks.com
+      root_path: /Workspace/DABDeployments/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    permissions:
+      - level: CAN_MANAGE
+        group_name: Data Engineers
+      - level: CAN_VIEW
+        group_name: DataBricks-Example
+    variables:
+      catalog: example_dev_logs
+      schema: realtime_observability
+      environment: dev
+      reporting_warehouse_id: 0000000000000001
+      apps_warehouse_id: 0000000000000002
+      event_log_source: example_dev.sample_bronze_realtime.event_log_sample_lakepayload
+      alert_schedule_pause_status: PAUSED
+
+  test:
+    mode: production
+    workspace:
+      host: https://example-dev.cloud.databricks.com
+      root_path: /Workspace/Example/DABDeployments/.bundle/${bundle.name}/${bundle.target}
+    permissions:
+      - group_name: DataBricks-Example
+        level: CAN_RUN
+    variables:
+      catalog: example_test_logs
+      schema: realtime_observability
+      environment: test
+      reporting_warehouse_id: 0000000000000001
+      apps_warehouse_id: 0000000000000002
+      event_log_source: example_test.realtime_scheduling_staging.sample_lakebase_logs
+      alert_schedule_pause_status: PAUSED
+    run_as:
+      service_principal_name: 00000000-0000-4000-8000-000000000001
+
+  prod:
+    mode: production
+    workspace:
+      host: https://example-prod.cloud.databricks.com
+      root_path: /Workspace/Example/DABDeployments/.bundle/${bundle.name}/${bundle.target}
+    permissions:
+      - group_name: DataBricks-Example
+        level: CAN_RUN
+      - group_name: Databricks-Example-Data-Engineer
+        level: CAN_RUN
+    variables:
+      catalog: example_prod_logs
+      schema: realtime_observability
+      environment: prod
+      reporting_warehouse_id: 0000000000000003
+      apps_warehouse_id: 0000000000000004
+      event_log_source: example_prod.sample_bronze_realtime.event_log_sample_lakepayload
+      alert_schedule_pause_status: PAUSED
+    run_as:
+      service_principal_name: 00000000-0000-4000-8000-000000000002
+
+variables:
+  catalog:
+    description: Catalog name
+  schema:
+    description: Schema name
+  environment:
+    description: Deployment environment (dev/test/prod)
+  reporting_warehouse_id:
+    description: AI/BI reporting and dashboard SQL warehouse ID
+  apps_warehouse_id:
+    description: Databricks Apps and SQL-task warehouse ID
+  event_log_source:
+    description: >-
+      Published Lakeflow / Spark Declarative event-log table(s) that back the
+      event_log_raw view (catalog.schema.table). Comma-separate multiple tables
+      — one per pipeline — and they are UNION ALL-ed into one event_log_raw.
+  alert_schedule_pause_status:
+    description: PAUSED or UNPAUSED for the SQL Alert evaluation schedules.
+  alert_subscriptions:
+    description: >-
+      Notification subscriptions applied to every realtime observability SQL
+      Alert. List of maps, each either {user_email: ...} or
+      {destination_id: ...}. Override per target to change routing (see README).
+    type: complex
+    default:
+      - user_email: alerts@example.com
+  policy_id:
+    description: Cluster policy for HIPAA compliance
+    lookup:
+      cluster_policy: 'Example-Job-Compute'

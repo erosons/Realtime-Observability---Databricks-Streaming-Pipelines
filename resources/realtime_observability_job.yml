@@ -1,0 +1,50 @@
+resources:
+  jobs:
+    realtime_observability_job:
+      tags:
+        # Deploy-time hook: create/refresh the telemetry table + health views on
+        # every deploy so the dashboard and alerts always resolve.
+        auto_run_on_deploy: "true"
+        team: "data_engineering"
+        project: "blue-example"
+        environment: ${var.environment}
+        workflow_type: "monitoring"
+      name: realtime_observability-${bundle.target}
+
+      tasks:
+        - task_key: setup_observability
+          job_cluster_key: job_cluster
+
+          notebook_task:
+            notebook_path: ../src/setup_observability.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              event_log_source: ${var.event_log_source}
+
+      job_clusters:
+        - job_cluster_key: job_cluster
+          new_cluster:
+            spark_version: "16.4.x-scala2.12"
+            node_type_id: "m6i.xlarge"
+            num_workers: 1
+            kind: CLASSIC_PREVIEW
+            runtime_engine: PHOTON
+            # Generic ingestion keeps Dedicated access mode for
+            # connector and credential-library compatibility.
+            data_security_mode: DATA_SECURITY_MODE_DEDICATED
+            policy_id: ${var.policy_id}
+            aws_attributes:
+              availability: SPOT_WITH_FALLBACK
+              zone_id: auto
+            custom_tags:
+              team: "data_engineering"
+              project: "blue-example"
+              environment: ${var.environment}
+              workload_type: "engineering"
+              source_system: "monitoring"
+
+      schedule:
+        quartz_cron_expression: "0 0 6 * * ?"  # Daily at 6 AM — refresh views (CREATE OR REPLACE)
+        timezone_id: "America/New_York"
+        pause_status: UNPAUSED

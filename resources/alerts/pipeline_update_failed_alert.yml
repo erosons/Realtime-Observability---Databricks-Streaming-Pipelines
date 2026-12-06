@@ -1,0 +1,51 @@
+# Alert 4: PipelineUpdateFailed (Critical)
+#
+# Fires when a Spark Declarative / Lakeflow pipeline update entered FAILED or
+# CANCELED in the trailing 15 minutes. The detail query is wrapped in a scalar
+# COUNT(*): breached = number of failed/canceled update_progress events.
+#
+# Schedule: every 1 minute, querying the preceding 15 minutes. Destination:
+# PagerDuty + pipeline owner (via var.alert_subscriptions).
+
+resources:
+  alerts:
+    pipeline_update_failed_alert:
+      display_name: "[${var.environment}] PipelineUpdateFailed — update FAILED or CANCELED (15m)"
+      warehouse_id: ${var.reporting_warehouse_id}
+      query_text: |
+        SELECT COUNT(*) AS breached FROM (
+          SELECT
+            origin.pipeline_id AS pipeline_id,
+            origin.pipeline_name AS pipeline_name,
+            origin.update_id AS update_id,
+            timestamp AS failure_at,
+            FROM_JSON(
+              details,
+              'struct<update_progress: struct<state: string>>'
+            ).update_progress.state AS update_state
+          FROM ${var.catalog}.${var.schema}.event_log_raw
+          WHERE event_type = 'update_progress'
+            AND timestamp >= CURRENT_TIMESTAMP() - INTERVAL 15 MINUTES
+            AND FROM_JSON(
+              details,
+              'struct<update_progress: struct<state: string>>'
+            ).update_progress.state IN ('FAILED', 'CANCELED')
+        )
+
+      evaluation:
+        comparison_operator: GREATER_THAN
+        source:
+          name: breached
+          display: breached
+        threshold:
+          value:
+            double_value: 0
+        empty_result_state: ERROR
+        notification:
+          notify_on_ok: true
+          subscriptions: ${var.alert_subscriptions}
+
+      schedule:
+        quartz_cron_schedule: "0 * * * * ?"  # every 1 minute
+        timezone_id: America/New_York
+        pause_status: ${var.alert_schedule_pause_status}

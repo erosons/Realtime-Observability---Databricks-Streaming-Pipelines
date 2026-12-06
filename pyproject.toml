@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "realtime-observability"
+version = "0.1.0"
+description = "Reusable Real-time Mode -> Lakebase observability framework (listener + pipeline event-log adapters)."
+readme = "README.md"
+requires-python = ">=3.10"
+# pyspark is provided by the Databricks runtime and is intentionally NOT pinned
+# here; the package is installed onto clusters that already supply it.
+dependencies = []
+
+[project.optional-dependencies]
+# pyspark is supplied by the Databricks runtime at execution time; it is listed
+# here only so the test suite (which imports pyspark types) is runnable in CI.
+test = ["pytest>=7.0", "pyspark>=3.5"]
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["realtime_observability*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
